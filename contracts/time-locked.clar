@@ -56,3 +56,67 @@
 
 ;; Data variable to track total STX locked across all vaults
 (define-data-var total-locked uint u0)
+
+;; ============================================================================
+;; PRIVATE HELPER FUNCTIONS
+;; ============================================================================
+
+;; Check if the caller is the vault owner
+;; @param owner - The principal to check against
+;; @returns true if caller matches owner, false otherwise
+(define-private (is-vault-owner (owner principal))
+    (is-eq tx-sender owner)
+)
+
+;; Calculate the unlock time based on current time and lock duration
+;; Leverages Clarity 4's stacks-block-time for accurate timing
+;; @param duration - Lock duration in seconds
+;; @returns Unix timestamp when the vault will unlock
+(define-private (calculate-unlock-time (duration uint))
+    (+ stacks-block-time duration)
+)
+
+;; Get vault information for a specific user
+;; @param owner - The principal of the vault owner
+;; @returns Optional vault data or none if vault doesn't exist
+(define-private (get-vault-info (owner principal))
+    (map-get? vaults owner)
+)
+
+;; Check if a vault's unlock time has passed
+;; Uses Clarity 4's stacks-block-time for precise time comparison
+;; @param unlock-time - The timestamp when vault should unlock
+;; @returns true if current time >= unlock time
+(define-private (is-vault-unlocked (unlock-time uint))
+    (>= stacks-block-time unlock-time)
+)
+
+;; ============================================================================
+;; READ-ONLY FUNCTIONS
+;; ============================================================================
+
+;; Get the current total amount locked in all vaults
+;; @returns Total STX locked across all vaults
+(define-read-only (get-total-locked)
+    (ok (var-get total-locked))
+)
+
+;; Get vault details for a specific user
+;; @param owner - The principal of the vault owner
+;; @returns Vault details or error if not found
+(define-read-only (get-vault (owner principal))
+    (match (get-vault-info owner)
+        vault (ok vault)
+        ERR_VAULT_NOT_FOUND
+    )
+)
+
+;; Check if a vault is currently unlocked and withdrawable
+;; @param owner - The principal of the vault owner
+;; @returns true if vault exists and is unlocked, false otherwise
+(define-read-only (is-withdrawable (owner principal))
+    (match (get-vault-info owner)
+        vault (ok (is-vault-unlocked (get unlock-time vault)))
+        ERR_VAULT_NOT_FOUND
+    )
+)
