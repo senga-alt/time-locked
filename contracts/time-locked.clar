@@ -186,3 +186,72 @@
             (unlock-time (calculate-unlock-time lock-duration))
             (current-time stacks-block-time)
         )
+
+        ;; Validate inputs
+        (asserts! (> amount u0) ERR_INVALID_AMOUNT)
+        (asserts! (>= lock-duration MIN_LOCK_DURATION) ERR_INVALID_UNLOCK_TIME)
+        
+        ;; Check if user already has a vault (one vault per user)
+        (asserts! (is-none (get-vault-info tx-sender)) ERR_NOT_AUTHORIZED)
+        
+        ;; Transfer STX from user to contract using Clarity 4's as-contract?
+        ;; with explicit asset allowances for enhanced security
+        (try! (as-contract? 
+            (with-stx amount)  ;; Explicitly allow only this amount of STX
+            (stx-transfer? amount tx-sender (as-contract tx-sender))
+        ))
+        
+        ;; Store vault information
+        (map-set vaults tx-sender {
+            amount: amount,
+            unlock-time: unlock-time,
+            created-at: current-time
+        })
+        
+        ;; Update total locked amount
+        (var-set total-locked (+ (var-get total-locked) amount))
+        
+        ;; Return success with vault details
+        (ok {
+            amount: amount,
+            unlock-time: unlock-time,
+            created-at: current-time
+        })
+    )
+)
+
+;; Withdraw STX from vault after unlock time has passed
+;; Uses Clarity 4's restrict-assets? for additional protection
+;; @returns Success with withdrawn amount or error
+(define-public (withdraw)
+    (let
+        (
+            ;; Retrieve vault information
+            (vault (unwrap! (get-vault-info tx-sender) ERR_VAULT_NOT_FOUND))
+            (amount (get amount vault))
+            (unlock-time (get unlock-time vault))
+        )
+        
+        ;; Verify vault is unlocked using stacks-block-time
+        (asserts! (is-vault-unlocked unlock-time) ERR_VAULT_LOCKED)
+        
+        ;; Use restrict-assets? to ensure only the intended transfer occurs
+        ;; This is a Clarity 4 feature that provides additional security
+        (try! (restrict-assets? tx-sender
+            (with-stx amount)  ;; Restrict to exact withdrawal amount
+            (begin
+                ;; Delete vault entry before transfer (checks-effects-interactions)
+                (map-delete vaults tx-sender)
+                
+                ;; Update total locked amount
+                (var-set total-locked (- (var-get total-locked) amount))
+                
+                ;; Transfer STX from contract back to user
+                (as-contract (stx-transfer? amount tx-sender (unwrap! (map-get? vaults tx-sender) ERR_VAULT_NOT_FOUND)))
+            )
+        ))
+        
+        ;; Return success with withdrawn amount
+        (ok amount)
+    )
+)
