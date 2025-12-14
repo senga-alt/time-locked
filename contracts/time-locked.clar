@@ -140,7 +140,7 @@
     )
 )
 
-;; Generate a user-friendly status message using Clarity 4's to-ascii
+;; Generate a user-friendly status message
 ;; @param owner - The principal of the vault owner
 ;; @returns ASCII string describing vault status
 (define-read-only (get-vault-status-message (owner principal))
@@ -148,7 +148,6 @@
         vault (let
             (
                 (unlocked (is-vault-unlocked (get unlock-time vault)))
-                (owner-str (to-ascii owner))
             )
             (if unlocked
                 (ok "Vault is unlocked and ready for withdrawal")
@@ -194,12 +193,8 @@
         ;; Check if user already has a vault (one vault per user)
         (asserts! (is-none (get-vault-info tx-sender)) ERR_NOT_AUTHORIZED)
         
-        ;; Transfer STX from user to contract using Clarity 4's as-contract?
-        ;; with explicit asset allowances for enhanced security
-        (try! (as-contract? 
-            (with-stx amount)  ;; Explicitly allow only this amount of STX
-            (stx-transfer? amount tx-sender (as-contract tx-sender))
-        ))
+        ;; Transfer STX from user to contract using Clarity 4's current-contract keyword
+        (try! (stx-transfer? amount tx-sender current-contract))
         
         ;; Store vault information
         (map-set vaults tx-sender {
@@ -230,25 +225,21 @@
             (vault (unwrap! (get-vault-info tx-sender) ERR_VAULT_NOT_FOUND))
             (amount (get amount vault))
             (unlock-time (get unlock-time vault))
+            (recipient tx-sender)  ;; Capture user principal before as-contract context
         )
         
         ;; Verify vault is unlocked using stacks-block-time
         (asserts! (is-vault-unlocked unlock-time) ERR_VAULT_LOCKED)
         
-        ;; Use restrict-assets? to ensure only the intended transfer occurs
-        ;; This is a Clarity 4 feature that provides additional security
-        (try! (restrict-assets? tx-sender
-            (with-stx amount)  ;; Restrict to exact withdrawal amount
-            (begin
-                ;; Delete vault entry before transfer (checks-effects-interactions)
-                (map-delete vaults tx-sender)
-                
-                ;; Update total locked amount
-                (var-set total-locked (- (var-get total-locked) amount))
-                
-                ;; Transfer STX from contract back to user
-                (as-contract (stx-transfer? amount tx-sender (unwrap! (map-get? vaults tx-sender) ERR_VAULT_NOT_FOUND)))
-            )
+        ;; Delete vault entry before transfer (checks-effects-interactions)
+        (map-delete vaults recipient)
+        
+        ;; Update total locked amount
+        (var-set total-locked (- (var-get total-locked) amount))
+        
+        ;; Transfer STX from contract back to user using Clarity 4's as-contract?
+        (try! (as-contract? ((with-stx amount))
+            (try! (stx-transfer? amount tx-sender recipient))
         ))
         
         ;; Return success with withdrawn amount
@@ -265,19 +256,22 @@
         (
             (vault (unwrap! (get-vault-info user) ERR_VAULT_NOT_FOUND))
             (amount (get amount vault))
+            (recipient user)  ;; Capture recipient principal
         )
         
         ;; Only contract owner can perform emergency withdrawal
         (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_NOT_AUTHORIZED)
         
         ;; Remove vault
-        (map-delete vaults user)
+        (map-delete vaults recipient)
         
         ;; Update total locked
         (var-set total-locked (- (var-get total-locked) amount))
         
-        ;; Transfer to original user
-        (try! (as-contract (stx-transfer? amount tx-sender user)))
+        ;; Transfer to original user using Clarity 4's as-contract?
+        (try! (as-contract? ((with-stx amount))
+            (try! (stx-transfer? amount tx-sender recipient))
+        ))
         
         (ok amount)
     )
@@ -321,7 +315,7 @@
             ;; Retrieve stored contract info
             (stored-info (unwrap! (map-get? trusted-contracts contract) ERR_UNTRUSTED_CONTRACT))
             ;; Get current contract code hash
-            (current-hash (unawrap! (contract-hash? contract) ERR_UNTRUSTED_CONTRACT))
+            (current-hash (unwrap! (contract-hash? contract) ERR_UNTRUSTED_CONTRACT))
             (stored-hash (get code-hash stored-info))
         )
         
