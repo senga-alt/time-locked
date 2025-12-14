@@ -120,3 +120,69 @@
         ERR_VAULT_NOT_FOUND
     )
 )
+
+;; Calculate time remaining until vault unlocks
+;; @param owner - The principal of the vault owner
+;; @returns Seconds remaining (0 if already unlocked) or error
+(define-read-only (time-until-unlock (owner principal))
+    (match (get-vault-info owner)
+        vault (let
+            (
+                (unlock-time (get unlock-time vault))
+                (current-time stacks-block-time)
+            )
+            (if (>= current-time unlock-time)
+                (ok u0)
+                (ok (- unlock-time current-time))
+            )
+        )
+        ERR_VAULT_NOT_FOUND
+    )
+)
+
+;; Generate a user-friendly status message using Clarity 4's to-ascii
+;; @param owner - The principal of the vault owner
+;; @returns ASCII string describing vault status
+(define-read-only (get-vault-status-message (owner principal))
+    (match (get-vault-info owner)
+        vault (let
+            (
+                (unlocked (is-vault-unlocked (get unlock-time vault)))
+                (owner-str (to-ascii owner))
+            )
+            (if unlocked
+                (ok "Vault is unlocked and ready for withdrawal")
+                (ok "Vault is still locked")
+            )
+        )
+        ERR_VAULT_NOT_FOUND
+    )
+)
+
+;; Check if a contract is trusted for interaction
+;; Leverages Clarity 4's contract verification features
+;; @param contract - The principal of the contract to check
+;; @returns true if contract is trusted, false otherwise
+(define-read-only (is-trusted-contract (contract principal))
+    (match (map-get? trusted-contracts contract)
+        entry (ok (get trusted entry))
+        (ok false)
+    )
+)
+
+;; ============================================================================
+;; PUBLIC FUNCTIONS - VAULT OPERATIONS
+;; ============================================================================
+
+;; Create a new time-locked vault with STX
+;; Uses Clarity 4's stacks-block-time for precise unlock scheduling
+;; @param amount - Amount of STX to lock (in microSTX)
+;; @param lock-duration - Duration to lock in seconds (minimum 1 hour)
+;; @returns Success response with unlock time or error
+(define-public (create-vault (amount uint) (lock-duration uint))
+    (let
+        (
+            ;; Calculate when the vault will unlock
+            (unlock-time (calculate-unlock-time lock-duration))
+            (current-time stacks-block-time)
+        )
