@@ -1,0 +1,58 @@
+;; ============================================================================
+;; TIME-LOCKED VAULT WITH ASSET PROTECTION
+;; ============================================================================
+;; A secure vault contract leveraging Clarity 4 features:
+;; - stacks-block-time for accurate time-based unlocking
+;; - restrict-assets? for enhanced asset protection
+;; - contract-hash? for verified contract interactions
+;; - to-ascii for user-friendly messages
+;; - as-contract? with explicit asset allowances
+;; ============================================================================
+
+;; ============================================================================
+;; CONSTANTS & ERROR CODES
+;; ============================================================================
+
+;; Error codes with descriptive names for better debugging
+(define-constant ERR_NOT_AUTHORIZED (err u100))
+(define-constant ERR_VAULT_LOCKED (err u101))
+(define-constant ERR_INSUFFICIENT_BALANCE (err u102))
+(define-constant ERR_INVALID_AMOUNT (err u103))
+(define-constant ERR_VAULT_NOT_FOUND (err u104))
+(define-constant ERR_INVALID_UNLOCK_TIME (err u105))
+(define-constant ERR_ASSET_RESTRICTION_VIOLATED (err u106))
+(define-constant ERR_UNTRUSTED_CONTRACT (err u107))
+
+;; Contract owner for administrative functions
+(define-constant CONTRACT_OWNER tx-sender)
+
+;; Minimum lock duration: 1 hour (3600 seconds)
+(define-constant MIN_LOCK_DURATION u3600)
+
+;; ============================================================================
+;; DATA STRUCTURES
+;; ============================================================================
+
+;; Map to store individual vault details for each user
+;; Each vault tracks the amount locked and the Unix timestamp when it unlocks
+(define-map vaults
+    principal  ;; Vault owner's principal
+    {
+        amount: uint,           ;; Amount of STX locked in vault
+        unlock-time: uint,      ;; Unix timestamp when vault can be withdrawn
+        created-at: uint        ;; Unix timestamp when vault was created
+    }
+)
+
+;; Map to track trusted contracts that can interact with this vault
+;; This leverages Clarity 4's contract-hash? feature for security
+(define-map trusted-contracts
+    principal  ;; Contract principal
+    {
+        code-hash: (buff 32),  ;; Hash of the contract's code body
+        trusted: bool          ;; Whether this contract is trusted
+    }
+)
+
+;; Data variable to track total STX locked across all vaults
+(define-data-var total-locked uint u0)
