@@ -186,7 +186,7 @@
             (unlock-time (calculate-unlock-time lock-duration))
             (current-time stacks-block-time)
         )
-
+        
         ;; Validate inputs
         (asserts! (> amount u0) ERR_INVALID_AMOUNT)
         (asserts! (>= lock-duration MIN_LOCK_DURATION) ERR_INVALID_UNLOCK_TIME)
@@ -254,4 +254,91 @@
         ;; Return success with withdrawn amount
         (ok amount)
     )
+)
+
+;; Emergency withdrawal by contract owner (for exceptional circumstances)
+;; This should be used sparingly and typically only in emergencies
+;; @param user - The principal of the vault to withdraw
+;; @returns Success with withdrawn amount or error
+(define-public (emergency-withdraw (user principal))
+    (let
+        (
+            (vault (unwrap! (get-vault-info user) ERR_VAULT_NOT_FOUND))
+            (amount (get amount vault))
+        )
+        
+        ;; Only contract owner can perform emergency withdrawal
+        (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_NOT_AUTHORIZED)
+        
+        ;; Remove vault
+        (map-delete vaults user)
+        
+        ;; Update total locked
+        (var-set total-locked (- (var-get total-locked) amount))
+        
+        ;; Transfer to original user
+        (try! (as-contract (stx-transfer? amount tx-sender user)))
+        
+        (ok amount)
+    )
+)
+
+;; ============================================================================
+;; PUBLIC FUNCTIONS - CONTRACT VERIFICATION (Clarity 4)
+;; ============================================================================
+
+;; Register a trusted contract by verifying its code hash
+;; Leverages Clarity 4's contract-hash? function for verification
+;; @param contract - The principal of the contract to trust
+;; @returns Success or error
+(define-public (register-trusted-contract (contract principal))
+    (let
+        (
+            ;; Get the hash of the contract's code body (Clarity 4 feature)
+            (code-hash (unwrap! (contract-hash? contract) ERR_UNTRUSTED_CONTRACT))
+        )
+        
+        ;; Only contract owner can register trusted contracts
+        (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_NOT_AUTHORIZED)
+        
+        ;; Store the contract as trusted with its code hash
+        (map-set trusted-contracts contract {
+            code-hash: code-hash,
+            trusted: true
+        })
+        
+        (ok true)
+    )
+)
+
+;; Verify that a contract's code hasn't changed since registration
+;; Uses Clarity 4's contract-hash? to compare current vs stored hash
+;; @param contract - The principal of the contract to verify
+;; @returns true if contract code matches stored hash, false otherwise
+(define-public (verify-contract-integrity (contract principal))
+    (let
+        (
+            ;; Retrieve stored contract info
+            (stored-info (unwrap! (map-get? trusted-contracts contract) ERR_UNTRUSTED_CONTRACT))
+            ;; Get current contract code hash
+            (current-hash (unawrap! (contract-hash? contract) ERR_UNTRUSTED_CONTRACT))
+            (stored-hash (get code-hash stored-info))
+        )
+        
+        ;; Compare hashes to ensure contract hasn't been modified
+        (ok (is-eq current-hash stored-hash))
+    )
+)
+
+;; ============================================================================
+;; CONTRACT INITIALIZATION
+;; ============================================================================
+
+;; Initialize contract state (executes at deployment)
+;; This demonstrates Clarity's interpreted nature - runs at deploy time
+(begin
+    ;; Set initial total locked to zero (already done by define-data-var)
+    ;; This block serves as a deployment log/verification point
+    (print "Time-Locked Vault Contract Deployed")
+    (print { deployer: CONTRACT_OWNER, timestamp: stacks-block-time })
 )
